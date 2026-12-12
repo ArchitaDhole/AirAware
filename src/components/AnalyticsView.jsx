@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -11,15 +11,37 @@ import {
   Tooltip,
   ReferenceLine
 } from "recharts";
-import { ArrowLeftRight, BarChart3, Droplets, Gauge, Wind } from "lucide-react";
 import {
+  BarChart3,
+  Droplets,
+  Gauge,
+  Plus,
+  RefreshCw,
+  Trophy,
+  Wind,
+  X
+} from "lucide-react";
+import {
+  formatDateTimeLabel,
   getAQICategory,
-  getAirQuality,
-  getCityCoordinates
+  getCityCoordinates,
+  getCurrentAirQualitySummary,
+  rankComparisonCities
 } from "../services/airQuality";
+
+const coordKey = (lat, lon) =>
+  lat !== undefined && lon !== undefined
+    ? `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`
+    : "";
+
+const formatValue = (value, unit = "") =>
+  value !== undefined && value !== null && !Number.isNaN(Number(value))
+    ? `${Number(value).toFixed(1)}${unit}`
+    : "Unavailable";
 
 function AnalyticsView({
   city,
+  location,
   aqi,
   category,
   current,
@@ -30,11 +52,11 @@ function AnalyticsView({
 }) {
   const [particulateMetric, setParticulateMetric] = useState("pm25");
   const [compareInput, setCompareInput] = useState("");
-  const [compareResult, setCompareResult] = useState(null);
+  const [addedCities, setAddedCities] = useState([]);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState("");
 
-  const runComparison = async (target) => {
+  const addComparisonCity = async (target) => {
     setCompareLoading(true);
     setCompareError("");
 
@@ -43,27 +65,118 @@ function AnalyticsView({
         typeof target === "string"
           ? await getCityCoordinates(target)
           : target;
-      const data = await getAirQuality(coords.latitude, coords.longitude);
-      setCompareResult({
+
+      const targetKey = coordKey(coords.latitude, coords.longitude);
+      const activeKey = location
+        ? coordKey(location.latitude, location.longitude)
+        : "";
+
+      if (activeKey && targetKey === activeKey) {
+        setCompareError(`${coords.name} is already the active city in the comparison.`);
+        setCompareLoading(false);
+        return;
+      }
+
+      const summary = await getCurrentAirQualitySummary(
+        coords.latitude,
+        coords.longitude
+      );
+
+      const nextEntry = {
+        id: targetKey || coords.name.toLowerCase(),
         name: coords.name,
-        country: coords.country,
-        aqi: data?.current?.us_aqi,
-        pm25: data?.current?.pm2_5,
-        pm10: data?.current?.pm10,
-        category: getAQICategory(data?.current?.us_aqi)
+        country: coords.country || "",
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        aqi: summary?.us_aqi ?? null,
+        pm25: summary?.pm2_5 ?? null,
+        pm10: summary?.pm10 ?? null,
+        time: summary?.time || null,
+        category: getAQICategory(summary?.us_aqi)
+      };
+
+      setAddedCities((prev) => {
+        const filtered = prev.filter((item) => item.id !== nextEntry.id);
+        return [...filtered, nextEntry];
       });
+      setCompareInput("");
     } catch (err) {
-      setCompareError(err.message || "Unable to compare city.");
+      setCompareError(err.message || "Unable to load city comparison data.");
     } finally {
       setCompareLoading(false);
     }
   };
 
+  const refreshComparedCities = async () => {
+    if (addedCities.length === 0) return;
+    setCompareLoading(true);
+    setCompareError("");
+
+    try {
+      const results = await Promise.allSettled(
+        addedCities.map(async (item) => {
+          const summary = await getCurrentAirQualitySummary(
+            item.latitude,
+            item.longitude
+          );
+          return {
+            ...item,
+            aqi: summary?.us_aqi ?? null,
+            pm25: summary?.pm2_5 ?? null,
+            pm10: summary?.pm10 ?? null,
+            time: summary?.time || null,
+            category: getAQICategory(summary?.us_aqi)
+          };
+        })
+      );
+
+      setAddedCities((prev) =>
+        prev.map((item, idx) =>
+          results[idx].status === "fulfilled" ? results[idx].value : item
+        )
+      );
+    } catch {
+      setCompareError("Unable to refresh one or more compared cities.");
+    } finally {
+      setCompareLoading(false);
+    }
+  };
+
+  const removeComparedCity = (id) => {
+    setAddedCities((prev) => prev.filter((item) => item.id !== id));
+  };
+
   const handleCompareSubmit = (event) => {
     event.preventDefault();
     if (!compareInput.trim()) return;
-    runComparison(compareInput.trim());
+    addComparisonCity(compareInput.trim());
   };
+
+  const rankedCities = useMemo(() => {
+    const activeEntry = {
+      id: location
+        ? coordKey(location.latitude, location.longitude)
+        : `active-${city}`,
+      name: city,
+      country: location?.country || "",
+      aqi: aqi ?? null,
+      pm25: current?.pm2_5 ?? null,
+      pm10: current?.pm10 ?? null,
+      time: current?.time || null,
+      category: category || getAQICategory(null),
+      isActive: true
+    };
+
+    const dedupedAdded = addedCities.filter((item) => item.id !== activeEntry.id);
+    return rankComparisonCities([activeEntry, ...dedupedAdded]);
+  }, [city, location, aqi, current, category, addedCities]);
+
+  const maxRankedAqi = useMemo(() => {
+    const validValues = rankedCities
+      .filter((item) => item.hasValidAqi)
+      .map((item) => Number(item.aqi));
+    return Math.max(...validValues, 100);
+  }, [rankedCities]);
 
   const isPm25 = particulateMetric === "pm25";
   const whoLimit = isPm25 ? 15 : 45;
@@ -80,7 +193,7 @@ function AnalyticsView({
           <h1>Air Quality Analytics</h1>
           <p>
             Explore upcoming 24-hour AQI forecasts, particulate concentrations
-            against WHO guidelines, and city-to-city comparisons for {city}.
+            against WHO guidelines, and multi-city rankings for {city}.
           </p>
         </div>
 
@@ -255,119 +368,206 @@ function AnalyticsView({
         </div>
       </section>
 
-      <section className="section">
+      <section className="section" aria-label="Multi-city pollution comparison">
         <div className="section-heading">
           <div>
-            <span className="section-label">REGIONAL BENCHMARKING</span>
-            <h2>Compare with another city</h2>
+            <span className="section-label">MULTI-CITY BENCHMARKING</span>
+            <h2>City pollution comparison &amp; ranking</h2>
           </div>
+
+          {addedCities.length > 0 && (
+            <button
+              type="button"
+              className="refresh"
+              onClick={refreshComparedCities}
+              disabled={compareLoading}
+            >
+              <RefreshCw
+                size={14}
+                className={compareLoading ? "spin" : ""}
+                aria-hidden="true"
+              />
+              Refresh Comparison
+            </button>
+          )}
         </div>
 
         <div className="compare-panel">
           <div className="compare-controls">
             <form className="search-box" onSubmit={handleCompareSubmit}>
-              <ArrowLeftRight size={17} aria-hidden="true" />
+              <Plus size={17} aria-hidden="true" />
               <input
                 value={compareInput}
                 onChange={(e) => setCompareInput(e.target.value)}
-                placeholder="Compare city (e.g. Delhi, Tokyo)..."
-                aria-label="Compare city name"
+                placeholder="Add city to compare (e.g. Delhi, London)..."
+                aria-label="Add city to comparison"
               />
               <button type="submit" disabled={compareLoading}>
-                {compareLoading ? "..." : "Compare"}
+                {compareLoading ? "..." : "Add City"}
               </button>
             </form>
 
             {savedLocations.length > 0 && (
               <div className="compare-quick">
                 {savedLocations
-                  .filter((s) => s.name.toLowerCase() !== city.toLowerCase())
+                  .filter(
+                    (s) =>
+                      coordKey(s.latitude, s.longitude) !==
+                        (location
+                          ? coordKey(location.latitude, location.longitude)
+                          : "") &&
+                      !addedCities.some(
+                        (c) => c.id === coordKey(s.latitude, s.longitude)
+                      )
+                  )
                   .slice(0, 4)
                   .map((saved) => (
                     <button
                       key={`${saved.name}-${saved.latitude}`}
                       type="button"
                       className="refresh"
-                      onClick={() => runComparison(saved)}
+                      onClick={() => addComparisonCity(saved)}
                       disabled={compareLoading}
                     >
-                      vs {saved.name}
+                      + {saved.name}
                     </button>
                   ))}
               </div>
             )}
           </div>
 
-          {compareError && <div className="error-message">{compareError}</div>}
-
-          {compareResult ? (
-            <div className="compare-grid">
-              <div className="compare-card">
-                <span className="section-label">ACTIVE CITY</span>
-                <h3>{city}</h3>
-                <div
-                  className="compare-aqi"
-                  style={{ color: category?.color || "#43d3a3" }}
-                >
-                  {aqi ?? "--"} <small>{category?.label || "Unavailable"}</small>
-                </div>
-                <div className="compare-metrics">
-                  <span>
-                    PM2.5:{" "}
-                    <strong>
-                      {current?.pm2_5 !== undefined && current?.pm2_5 !== null
-                        ? `${current.pm2_5.toFixed(1)} μg/m³`
-                        : "--"}
-                    </strong>
-                  </span>
-                  <span>
-                    PM10:{" "}
-                    <strong>
-                      {current?.pm10 !== undefined && current?.pm10 !== null
-                        ? `${current.pm10.toFixed(1)} μg/m³`
-                        : "--"}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-
-              <div className="compare-card">
-                <span className="section-label">BENCHMARK CITY</span>
-                <h3>
-                  {compareResult.name}
-                  {compareResult.country ? `, ${compareResult.country}` : ""}
-                </h3>
-                <div
-                  className="compare-aqi"
-                  style={{ color: compareResult.category.color }}
-                >
-                  {compareResult.aqi ?? "--"}{" "}
-                  <small>{compareResult.category.label}</small>
-                </div>
-                <div className="compare-metrics">
-                  <span>
-                    PM2.5:{" "}
-                    <strong>
-                      {compareResult.pm25 !== undefined && compareResult.pm25 !== null
-                        ? `${compareResult.pm25.toFixed(1)} μg/m³`
-                        : "--"}
-                    </strong>
-                  </span>
-                  <span>
-                    PM10:{" "}
-                    <strong>
-                      {compareResult.pm10 !== undefined && compareResult.pm10 !== null
-                        ? `${compareResult.pm10.toFixed(1)} μg/m³`
-                        : "--"}
-                    </strong>
-                  </span>
-                </div>
-              </div>
+          {compareError && (
+            <div className="error-message" role="alert">
+              <span>{compareError}</span>
             </div>
-          ) : (
+          )}
+
+          <div className="ranking-box">
+            <div className="ranking-header">
+              <Trophy size={15} aria-hidden="true" />
+              <span>CLEANEST AIR RANKING (LOWEST US AQI FIRST)</span>
+            </div>
+
+            <div className="ranking-bars">
+              {rankedCities.map((row) => {
+                const widthPct = row.hasValidAqi
+                  ? Math.max((Number(row.aqi) / maxRankedAqi) * 100, 6)
+                  : 0;
+
+                return (
+                  <div className="ranking-row" key={row.id}>
+                    <div className="ranking-label">
+                      <span className="rank-num">
+                        {row.rank ? `#${row.rank}` : "--"}
+                      </span>
+                      <span className="rank-city">
+                        {row.name}
+                        {row.isActive && (
+                          <span className="active-city-tag">Active</span>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="ranking-track">
+                      {row.hasValidAqi ? (
+                        <div
+                          className="ranking-fill"
+                          style={{
+                            width: `${widthPct}%`,
+                            background: row.category.color
+                          }}
+                        />
+                      ) : (
+                        <span className="ranking-na">AQI unavailable</span>
+                      )}
+                    </div>
+
+                    <span
+                      className="ranking-score"
+                      style={{ color: row.category.color }}
+                    >
+                      {row.hasValidAqi ? row.aqi : "--"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="table-scroll">
+            <table className="compare-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>City</th>
+                  <th>US AQI</th>
+                  <th>PM2.5</th>
+                  <th>PM10</th>
+                  <th>Data Timestamp</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rankedCities.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <span className="rank-pill">
+                        {row.rank ? `#${row.rank}` : "--"}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="table-city">
+                        <strong>{row.name}</strong>
+                        {row.isActive && (
+                          <span className="active-city-tag">Active</span>
+                        )}
+                      </div>
+                      {row.country && (
+                        <span className="table-country">{row.country}</span>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        className="pollutant-status"
+                        style={{
+                          color: row.category.color,
+                          background: row.category.bg
+                        }}
+                      >
+                        {row.hasValidAqi
+                          ? `${row.aqi} · ${row.category.label}`
+                          : "Unavailable"}
+                      </span>
+                    </td>
+                    <td>{formatValue(row.pm25, " μg/m³")}</td>
+                    <td>{formatValue(row.pm10, " μg/m³")}</td>
+                    <td className="table-time">
+                      {formatDateTimeLabel(row.time)}
+                    </td>
+                    <td>
+                      {row.isActive ? (
+                        <span className="table-muted">Primary</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="table-remove-btn"
+                          onClick={() => removeComparedCity(row.id)}
+                          aria-label={`Remove ${row.name} from comparison`}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {addedCities.length === 0 && (
             <p className="compare-empty">
-              Enter a city or select a saved location above to compare live US AQI
-              and particulate matter side-by-side.
+              Add one or more cities above (or click a saved city) to rank AQI,
+              PM2.5, PM10, and timestamps side-by-side.
             </p>
           )}
         </div>

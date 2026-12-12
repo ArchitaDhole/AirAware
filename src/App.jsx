@@ -22,7 +22,12 @@ import {
   Clock,
   Bike,
   Home,
-  AlertCircle
+  AlertCircle,
+  Thermometer,
+  CloudRain,
+  CloudFog,
+  CloudLightning,
+  CloudSnow
 } from "lucide-react";
 
 import LandingPage from "./LandingPage";
@@ -40,14 +45,51 @@ import {
   getUpcomingHourlyPoints,
   getBestOutdoorWindow,
   getUpcomingAlerts,
-  reverseGeocodeLocation
+  reverseGeocodeLocation,
+  formatDateTimeLabel
 } from "./services/airQuality";
+import {
+  getWeather,
+  getWeatherDescription,
+  getWeatherDispersionNote
+} from "./services/weather";
 
 import "./App.css";
 
 const PollutionMap = lazy(() => import("./PollutionMap"));
 const AnalyticsView = lazy(() => import("./components/AnalyticsView"));
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
+const SustainabilityTracker = lazy(
+  () => import("./components/SustainabilityTracker")
+);
+
+const weatherIcons = {
+  clear: Sun,
+  cloudy: Cloud,
+  fog: CloudFog,
+  rain: CloudRain,
+  snow: CloudSnow,
+  storm: CloudLightning,
+  unknown: Cloud
+};
+
+async function fetchEnvironmentalSnapshot(latitude, longitude, signal) {
+  const [airRes, weatherRes] = await Promise.allSettled([
+    getAirQuality(latitude, longitude, signal),
+    getWeather(latitude, longitude, signal)
+  ]);
+
+  if (airRes.status === "rejected") {
+    throw airRes.reason;
+  }
+
+  return {
+    airQuality: airRes.value,
+    weather: weatherRes.status === "fulfilled" ? weatherRes.value : null,
+    weatherUnavailable:
+      weatherRes.status === "rejected" && weatherRes.reason?.name !== "AbortError"
+  };
+}
 
 const SAVED_STORAGE_KEY = "airaware.savedLocations.v1";
 
@@ -56,6 +98,7 @@ const navigation = [
   { name: "Analytics", icon: BarChart3 },
   { name: "Pollution Map", icon: MapPin },
   { name: "Health Guide", icon: HeartPulse },
+  { name: "Sustainability", icon: Leaf },
   { name: "About AirAware", icon: Info }
 ];
 
@@ -208,6 +251,8 @@ function App() {
   const [city, setCity] = useState("Pune");
   const [location, setLocation] = useState(null);
   const [airData, setAirData] = useState(null);
+  const [weatherData, setWeatherData] = useState(null);
+  const [weatherUnavailable, setWeatherUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState("");
@@ -242,14 +287,16 @@ function App() {
       setError("");
 
       try {
-        const airQuality = await getAirQuality(
+        const snapshot = await fetchEnvironmentalSnapshot(
           place.latitude,
           place.longitude,
           controller.signal
         );
 
         setLocation(place);
-        setAirData(airQuality);
+        setAirData(snapshot.airQuality);
+        setWeatherData(snapshot.weather);
+        setWeatherUnavailable(snapshot.weatherUnavailable);
         setCity(place.name);
         if (updateInput) {
           setCityInput(place.name);
@@ -284,14 +331,16 @@ function App() {
 
       try {
         const coordinates = await getCityCoordinates(searchCity, controller.signal);
-        const airQuality = await getAirQuality(
+        const snapshot = await fetchEnvironmentalSnapshot(
           coordinates.latitude,
           coordinates.longitude,
           controller.signal
         );
 
         setLocation(coordinates);
-        setAirData(airQuality);
+        setAirData(snapshot.airQuality);
+        setWeatherData(snapshot.weather);
+        setWeatherUnavailable(snapshot.weatherUnavailable);
         setCity(coordinates.name);
         setCityInput(coordinates.name);
         setLastUpdated(new Date());
@@ -322,14 +371,16 @@ function App() {
         try {
           const { latitude, longitude } = position.coords;
 
-          const [airQuality, resolvedPlace] = await Promise.all([
-            getAirQuality(latitude, longitude, controller.signal),
+          const [snapshot, resolvedPlace] = await Promise.all([
+            fetchEnvironmentalSnapshot(latitude, longitude, controller.signal),
             reverseGeocodeLocation(latitude, longitude, controller.signal)
           ]);
 
           lastActionRef.current = { type: "coords", value: resolvedPlace };
           setLocation(resolvedPlace);
-          setAirData(airQuality);
+          setAirData(snapshot.airQuality);
+          setWeatherData(snapshot.weather);
+          setWeatherUnavailable(snapshot.weatherUnavailable);
           setCity(resolvedPlace.name);
           setCityInput(
             resolvedPlace.name === "Selected Location" ? "" : resolvedPlace.name
@@ -368,14 +419,16 @@ function App() {
       setError("");
 
       try {
-        const [airQuality, resolvedPlace] = await Promise.all([
-          getAirQuality(latitude, longitude, controller.signal),
+        const [snapshot, resolvedPlace] = await Promise.all([
+          fetchEnvironmentalSnapshot(latitude, longitude, controller.signal),
           reverseGeocodeLocation(latitude, longitude, controller.signal)
         ]);
 
         lastActionRef.current = { type: "coords", value: resolvedPlace };
         setLocation(resolvedPlace);
-        setAirData(airQuality);
+        setAirData(snapshot.airQuality);
+        setWeatherData(snapshot.weather);
+        setWeatherUnavailable(snapshot.weatherUnavailable);
         setCity(resolvedPlace.name);
         setCityInput(
           resolvedPlace.name === "Selected Location" ? "" : resolvedPlace.name
@@ -414,13 +467,15 @@ function App() {
     (async () => {
       try {
         const coordinates = await getCityCoordinates("Pune", controller.signal);
-        const airQuality = await getAirQuality(
+        const snapshot = await fetchEnvironmentalSnapshot(
           coordinates.latitude,
           coordinates.longitude,
           controller.signal
         );
         setLocation(coordinates);
-        setAirData(airQuality);
+        setAirData(snapshot.airQuality);
+        setWeatherData(snapshot.weather);
+        setWeatherUnavailable(snapshot.weatherUnavailable);
         setCity(coordinates.name);
         setCityInput(coordinates.name);
         setLastUpdated(new Date());
@@ -676,6 +731,9 @@ function App() {
   const renderDashboard = () => {
     const isInitialLoad = loading && !current;
     const actionRecommendations = getActionRecommendations(category?.level);
+    const weatherMeta = getWeatherDescription(weatherData?.weather_code);
+    const WeatherConditionIcon = weatherIcons[weatherMeta.kind] || Cloud;
+    const dispersionNote = getWeatherDispersionNote(weatherData);
 
     return (
       <>
@@ -837,6 +895,80 @@ function App() {
                 </span>
               </>
             )}
+          </div>
+        </section>
+
+        <section className="section weather-section" aria-label="Local weather and dispersion">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">METEOROLOGICAL CONTEXT</span>
+              <h2>Weather &amp; air dispersion</h2>
+            </div>
+
+            <span className="updated">
+              <WeatherConditionIcon size={13} aria-hidden="true" />{" "}
+              {weatherData?.time
+                ? formatDateTimeLabel(weatherData.time)
+                : weatherUnavailable
+                  ? "WEATHER UNAVAILABLE"
+                  : "SYNCING..."}
+            </span>
+          </div>
+
+          <div className="weather-grid">
+            <div className="weather-mini-card">
+              <div className="weather-mini-top">
+                <span>TEMPERATURE</span>
+                <Thermometer size={16} aria-hidden="true" />
+              </div>
+              <div className="weather-mini-value">
+                {weatherData?.temperature_2m !== undefined &&
+                weatherData?.temperature_2m !== null
+                  ? `${weatherData.temperature_2m.toFixed(1)}°C`
+                  : "--"}
+              </div>
+            </div>
+
+            <div className="weather-mini-card">
+              <div className="weather-mini-top">
+                <span>HUMIDITY</span>
+                <Droplets size={16} aria-hidden="true" />
+              </div>
+              <div className="weather-mini-value">
+                {weatherData?.relative_humidity_2m !== undefined &&
+                weatherData?.relative_humidity_2m !== null
+                  ? `${Math.round(weatherData.relative_humidity_2m)}%`
+                  : "--"}
+              </div>
+            </div>
+
+            <div className="weather-mini-card">
+              <div className="weather-mini-top">
+                <span>WIND SPEED</span>
+                <Wind size={16} aria-hidden="true" />
+              </div>
+              <div className="weather-mini-value">
+                {weatherData?.wind_speed_10m !== undefined &&
+                weatherData?.wind_speed_10m !== null
+                  ? `${weatherData.wind_speed_10m.toFixed(1)} km/h`
+                  : "--"}
+              </div>
+            </div>
+
+            <div className="weather-mini-card">
+              <div className="weather-mini-top">
+                <span>CONDITIONS</span>
+                <WeatherConditionIcon size={16} aria-hidden="true" />
+              </div>
+              <div className="weather-mini-value weather-condition-text">
+                {weatherData ? weatherMeta.label : "Unavailable"}
+              </div>
+            </div>
+          </div>
+
+          <div className="weather-context-note">
+            <Info size={16} aria-hidden="true" />
+            <p>{dispersionNote}</p>
           </div>
         </section>
 
@@ -1193,14 +1325,22 @@ function App() {
         <h3>Data sources &amp; standards</h3>
         <p>
           Air-quality and forecast telemetry are retrieved live from the
-          Open-Meteo Air Quality API, city search uses the Open-Meteo Geocoding
-          API, map tiles are rendered from OpenStreetMap, and coordinate labels
-          use Nominatim reverse geocoding.
+          Open-Meteo Air Quality API, current meteorological conditions from the
+          Open-Meteo Weather Forecast API, city search uses the Open-Meteo
+          Geocoding API, map tiles are rendered from OpenStreetMap, and
+          coordinate labels use Nominatim reverse geocoding.
         </p>
         <p>
           AirAware displays the <strong>US AQI</strong> standard alongside WHO
           2021 particulate guideline benchmarks. It should not be interpreted as
           India&apos;s CPCB National AQI scale.
+        </p>
+      </section>
+
+      <section className="about-note">
+        <h3>Creator</h3>
+        <p>
+          Made by <strong>Archita Mahesh Dhole</strong>.
         </p>
       </section>
     </>
@@ -1215,6 +1355,7 @@ function App() {
           >
             <AnalyticsView
               city={city}
+              location={location}
               aqi={aqi}
               category={category}
               current={current}
@@ -1231,6 +1372,17 @@ function App() {
 
       case "Health Guide":
         return renderHealthGuide();
+
+      case "Sustainability":
+        return (
+          <Suspense
+            fallback={
+              <div className="placeholder">Loading sustainability tracker...</div>
+            }
+          >
+            <SustainabilityTracker />
+          </Suspense>
+        );
 
       case "About AirAware":
         return renderAbout();
@@ -1269,7 +1421,7 @@ function App() {
           <footer>
             <div>
               <Wind size={16} aria-hidden="true" />
-              <span>AirAware © 2026</span>
+              <span>AirAware © 2026 · Made by Archita Mahesh Dhole</span>
             </div>
 
             <span>

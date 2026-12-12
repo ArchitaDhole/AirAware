@@ -120,7 +120,7 @@ function LandingPage({ onEnter }) {
       </main>
 
       <footer className="landing-footer">
-        <span>AirAware © 2026</span>
+        <span>AirAware © 2026 · Made by Archita Mahesh Dhole</span>
         <span>Know the air. Understand your environment.</span>
       </footer>
     </div>

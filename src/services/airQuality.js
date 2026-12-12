@@ -361,6 +361,20 @@ export function formatHourLabel(isoTime) {
   return `${String(displayHour).padStart(2, "0")}:${minuteStr.slice(0, 2)} ${suffix}`;
 }
 
+export function formatDateTimeLabel(isoTime) {
+  if (!isoTime || !isoTime.includes("T")) return "Timestamp unavailable";
+  const [datePart] = isoTime.split("T");
+  const [year, month, day] = datePart.split("-").map(Number);
+  if (!year || !month || !day) return formatHourLabel(isoTime);
+
+  const monthNames = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  ];
+  const monthLabel = monthNames[month - 1] || "";
+  return `${day} ${monthLabel}, ${formatHourLabel(isoTime)}`;
+}
+
 export function getUpcomingHourlyPoints(hourly, currentTime, limit = 24) {
   if (!hourly?.time || !hourly?.us_aqi) return [];
 
@@ -414,4 +428,34 @@ export function getUpcomingAlerts(upcomingPoints) {
       aqi: point.aqi,
       category: getAQICategory(point.aqi)
     }));
+}
+
+export function rankComparisonCities(entries) {
+  if (!Array.isArray(entries)) return [];
+
+  const withRankableAqi = entries.map((entry) => ({
+    ...entry,
+    hasValidAqi:
+      entry.aqi !== null &&
+      entry.aqi !== undefined &&
+      !Number.isNaN(Number(entry.aqi))
+  }));
+
+  withRankableAqi.sort((a, b) => {
+    if (a.hasValidAqi && b.hasValidAqi) {
+      return Number(a.aqi) - Number(b.aqi);
+    }
+    if (a.hasValidAqi) return -1;
+    if (b.hasValidAqi) return 1;
+    return String(a.name).localeCompare(String(b.name));
+  });
+
+  let rankCounter = 0;
+  return withRankableAqi.map((entry) => {
+    if (entry.hasValidAqi) {
+      rankCounter += 1;
+      return { ...entry, rank: rankCounter };
+    }
+    return { ...entry, rank: null };
+  });
 }

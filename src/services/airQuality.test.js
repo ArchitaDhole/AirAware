@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  formatDateTimeLabel,
   formatHourLabel,
   getAQICategory,
   getBestOutdoorWindow,
@@ -8,8 +9,20 @@ import {
   getDominantPollutant,
   getPollutantStatus,
   getUpcomingAlerts,
-  getUpcomingHourlyPoints
+  getUpcomingHourlyPoints,
+  rankComparisonCities
 } from "./airQuality.js";
+import {
+  getWeather,
+  getWeatherDescription,
+  getWeatherDispersionNote
+} from "./weather.js";
+import {
+  calculateWeeklyStats,
+  estimateCo2SavedKg,
+  getRollingWeekDates,
+  toLocalDateKey
+} from "./sustainability.js";
 
 test("getAQICategory handles null/undefined and standard US AQI brackets", () => {
   assert.equal(getAQICategory(null).label, "Unavailable");
@@ -106,4 +119,83 @@ test("getCurrentAirQualitySummary returns current metrics and handles HTTP error
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("formatDateTimeLabel and rankComparisonCities handle timestamps and unavailable AQI", () => {
+  assert.equal(formatDateTimeLabel("2026-12-12T15:30"), "12 Dec, 03:30 PM");
+  assert.equal(formatDateTimeLabel(null), "Timestamp unavailable");
+
+  const ranked = rankComparisonCities([
+    { id: "b", name: "Delhi", aqi: 180 },
+    { id: "c", name: "Unknownville", aqi: null },
+    { id: "a", name: "Pune", aqi: 64 }
+  ]);
+
+  assert.equal(ranked[0].name, "Pune");
+  assert.equal(ranked[0].rank, 1);
+  assert.equal(ranked[1].name, "Delhi");
+  assert.equal(ranked[1].rank, 2);
+  assert.equal(ranked[2].name, "Unknownville");
+  assert.equal(ranked[2].rank, null);
+});
+
+test("weather service fetches current conditions and generates grounded dispersion notes", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (url) => {
+      assert.match(
+        String(url),
+        /temperature_2m%2Crelative_humidity_2m%2Cwind_speed_10m%2Cweather_code/
+      );
+      return {
+        ok: true,
+        json: async () => ({
+          current: {
+            temperature_2m: 26.4,
+            relative_humidity_2m: 58,
+            wind_speed_10m: 5.2,
+            weather_code: 0
+          }
+        })
+      };
+    };
+
+    const weather = await getWeather(18.52, 73.85);
+    assert.equal(weather.temperature_2m, 26.4);
+    assert.equal(getWeatherDescription(weather.weather_code).label, "Clear sky");
+
+    const note = getWeatherDispersionNote(weather);
+    assert.match(note, /Light winds/);
+    assert.match(note, /not direct emission sources/);
+    assert.equal(getWeatherDescription(null).label, "Unavailable");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("sustainability service computes weekly activity totals and estimated CO2 savings", () => {
+  const refDate = new Date(2026, 11, 12); // Dec 12, 2026
+  const week = getRollingWeekDates(refDate);
+  assert.equal(week.length, 7);
+  assert.equal(week[6].dateKey, "2026-12-12");
+
+  assert.equal(estimateCo2SavedKg("cycling", 10), 1.7);
+  assert.equal(estimateCo2SavedKg("public_transport", 10), 0.9);
+  assert.equal(estimateCo2SavedKg("walking", -5), 0);
+
+  const logs = [
+    { id: "1", type: "cycling", distanceKm: 6, date: toLocalDateKey(refDate) },
+    { id: "2", type: "walking", distanceKm: 2, date: "2026-12-10" },
+    { id: "3", type: "public_transport", distanceKm: 10, date: "2026-12-08" },
+    { id: "4", type: "cycling", distanceKm: 20, date: "2026-11-01" } // outside 7-day window
+  ];
+
+  const stats = calculateWeeklyStats(logs, refDate);
+  assert.equal(stats.totalTrips, 3);
+  assert.equal(stats.totalDistanceKm, 18);
+  assert.equal(stats.estimatedCo2Kg, 2.26);
+  assert.equal(stats.byType.cycling.distanceKm, 6);
+  assert.equal(stats.byType.walking.distanceKm, 2);
+  assert.equal(stats.byType.public_transport.distanceKm, 10);
 });
