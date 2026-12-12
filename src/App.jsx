@@ -995,16 +995,22 @@ function App() {
             <PollutionMap
               location={location}
               aqi={aqi}
+              pm25={current?.pm2_5}
+              pm10={current?.pm10}
               city={city}
               savedLocations={savedLocations}
               onSelectCoordinates={inspectMapCoordinates}
               onSelectSavedLocation={(place) => loadByCoordinates(place, true)}
+              onRefresh={refreshAirQuality}
               loading={loading}
+              error={error}
             />
           </Suspense>
         ) : (
           <div className="placeholder">
-            {loading ? "Loading location..." : "Location unavailable."}
+            {loading
+              ? "Loading location..."
+              : "Location unavailable. Search a city or use your current location above."}
           </div>
         )}
 

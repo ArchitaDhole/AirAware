@@ -4,6 +4,7 @@ import {
   formatHourLabel,
   getAQICategory,
   getBestOutdoorWindow,
+  getCurrentAirQualitySummary,
   getDominantPollutant,
   getPollutantStatus,
   getUpcomingAlerts,
@@ -76,4 +77,33 @@ test("upcoming points, best window, and alerts compute accurately from forecast"
   const alerts = getUpcomingAlerts(upcoming);
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].aqi, 115);
+});
+
+test("getCurrentAirQualitySummary returns current metrics and handles HTTP errors", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    let requestedUrl = "";
+    globalThis.fetch = async (url) => {
+      requestedUrl = String(url);
+      return {
+        ok: true,
+        json: async () => ({
+          current: { us_aqi: 68, pm2_5: 18.4, pm10: 34.2 }
+        })
+      };
+    };
+
+    const summary = await getCurrentAirQualitySummary(18.52, 73.85);
+    assert.match(requestedUrl, /current=us_aqi%2Cpm2_5%2Cpm10/);
+    assert.deepEqual(summary, { us_aqi: 68, pm2_5: 18.4, pm10: 34.2 });
+
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    await assert.rejects(
+      () => getCurrentAirQualitySummary(18.52, 73.85),
+      /Unable to fetch summary air-quality data/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

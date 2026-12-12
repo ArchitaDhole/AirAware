@@ -1308,7 +1308,7 @@
 
 .map-wrapper {
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .map-toolbar {
@@ -1316,9 +1316,16 @@
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   font-size: 12px;
   color: #9baabb;
+}
+
+.map-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .map-coords {
@@ -1326,16 +1333,52 @@
   color: #43d3a3;
   background: #142135;
   border: 1px solid #29394c;
-  padding: 4px 9px;
-  border-radius: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.map-action-btn {
+  padding: 7px 11px;
+  font-size: 11px;
+}
+
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.map-canvas-column {
+  min-width: 0;
 }
 
 .map-frame {
-  height: clamp(300px, 52vh, 480px);
+  position: relative;
+  height: clamp(320px, 56vh, 520px);
   width: 100%;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid #263344;
+}
+
+.map-loading-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(11, 18, 32, 0.9);
+  border: 1px solid #314557;
+  color: #43d3a3;
+  padding: 7px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
 }
 
 .leaflet-container {
@@ -1349,21 +1392,233 @@
   line-height: 1.5;
 }
 
+.map-popup-sub {
+  color: #435366;
+  font-size: 11px;
+}
+
+.map-popup-metric {
+  margin-top: 4px;
+}
+
 .map-popup-btn {
-  margin-top: 6px;
+  margin-top: 7px;
   background: #164c40;
   color: #fff;
   border: 0;
   border-radius: 5px;
-  padding: 5px 9px;
+  padding: 5px 10px;
   font-size: 11px;
   font-weight: 600;
+}
+
+.map-info-panel {
+  background: #121f31;
+  border: 1px solid #29394c;
+  border-radius: 14px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.map-panel-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.map-panel-pin {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #173d35;
+  color: #43d3a3;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.map-panel-title {
+  min-width: 0;
+}
+
+.map-panel-title .section-label {
+  margin-bottom: 3px;
+}
+
+.map-panel-title h3 {
+  font-size: 18px;
+  color: #edf4f1;
+  overflow-wrap: anywhere;
+}
+
+.map-panel-title p {
+  font-size: 12px;
+  color: #8293a7;
+  margin-top: 2px;
+}
+
+.map-panel-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #48262b;
+  border: 1px solid #a94c56;
+  color: #ffb5b5;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.map-aqi-summary {
+  background: #16263b;
+  border: 1px solid #29394c;
+  border-radius: 12px;
+  padding: 15px;
+}
+
+.map-aqi-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.map-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #8fa2b4;
+}
+
+.map-aqi-number {
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1.1;
+  margin-top: 4px;
+}
+
+.map-aqi-advice {
+  font-size: 12px;
+  color: #9baabb;
+  line-height: 1.55;
+  margin-top: 12px;
+}
+
+.map-particulates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.map-particulate-card {
+  background: #16263b;
+  border: 1px solid #29394c;
+  border-radius: 11px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.map-particulate-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.map-particulate-top .pollutant-status {
+  font-size: 10px;
+  padding: 3px 7px;
+}
+
+.map-particulate-value {
+  font-size: 22px;
+  font-weight: 800;
+  margin: 8px 0 3px;
+  color: #edf4f1;
+}
+
+.map-particulate-value small {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8293a7;
+}
+
+.map-particulate-note {
+  font-size: 10px;
+  color: #8293a7;
+}
+
+.map-saved-list {
+  border-top: 1px solid #263344;
+  padding-top: 14px;
+}
+
+.map-saved-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: #8293a7;
+  margin-bottom: 10px;
+}
+
+.map-saved-items {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 155px;
+  overflow-y: auto;
+}
+
+.map-saved-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: #16263b;
+  border: 1px solid #29394c;
+  color: #dce7e5;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color 0.2s;
+}
+
+.map-saved-item:hover,
+.map-saved-item.active {
+  border-color: #43d3a3;
+}
+
+.map-saved-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.map-saved-aqi {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 
 .map-scale {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px 16px;
   background: #121f31;
   border: 1px solid #29394c;
   border-radius: 10px;
@@ -1379,8 +1634,8 @@
 }
 
 .map-scale-dot {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -1441,7 +1696,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .insights-grid {
+  .insights-grid,
+  .map-layout {
     grid-template-columns: 1fr;
   }
 }
@@ -1610,6 +1866,10 @@
   }
 
   .pollutant-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .map-particulates {
     grid-template-columns: 1fr;
   }
 

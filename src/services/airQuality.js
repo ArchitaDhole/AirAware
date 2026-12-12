@@ -244,6 +244,24 @@ export async function getAirQuality(latitude, longitude, signal) {
   return response.json();
 }
 
+export async function getCurrentAirQualitySummary(latitude, longitude, signal) {
+  const params = new URLSearchParams({
+    latitude: String(latitude),
+    longitude: String(longitude),
+    current: ["us_aqi", "pm2_5", "pm10"].join(","),
+    timezone: "auto"
+  });
+
+  const response = await fetch(`${AIR_URL}?${params}`, { signal });
+
+  if (!response.ok) {
+    throw new Error("Unable to fetch summary air-quality data.");
+  }
+
+  const data = await response.json();
+  return data?.current || null;
+}
+
 export function getAQICategory(aqi) {
   if (aqi === null || aqi === undefined || Number.isNaN(Number(aqi))) {
     return {
