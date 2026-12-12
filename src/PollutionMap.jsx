@@ -1,54 +1,155 @@
+import { useEffect } from "react";
+import {
+  MapContainer,
+  TileLayer,
+  CircleMarker,
+  Popup,
+  useMap,
+  useMapEvents
+} from "react-leaflet";
+import "leaflet/dist/leaflet.css";
+import { AQI_CATEGORIES, getAQICategory } from "./services/airQuality";
 
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
+function MapViewController({ latitude, longitude }) {
+  const map = useMap();
 
-function PollutionMap({ location, aqi, city }) {
+  useEffect(() => {
+    map.setView([latitude, longitude], map.getZoom(), { animate: true });
+  }, [latitude, longitude, map]);
+
+  return null;
+}
+
+function MapClickHandler({ onSelectCoordinates }) {
+  useMapEvents({
+    click(event) {
+      if (onSelectCoordinates) {
+        onSelectCoordinates(event.latlng.lat, event.latlng.lng);
+      }
+    }
+  });
+
+  return null;
+}
+
+function PollutionMap({
+  location,
+  aqi,
+  city,
+  savedLocations = [],
+  onSelectCoordinates,
+  onSelectSavedLocation,
+  loading = false
+}) {
   if (!location) return null;
 
-  const getColor = (value) => {
-    if (value <= 50) return '#43d3a3';
-    if (value <= 100) return '#e6b85b';
-    if (value <= 150) return '#ed9855';
-    if (value <= 200) return '#e45c5c';
-    if (value <= 300) return '#b47bd8';
-    return '#bd536a';
-  };
+  const activeCategory = getAQICategory(aqi);
 
   return (
-    <div style={{
-      height: '450px',
-      width: '100%',
-      borderRadius: '14px',
-      overflow: 'hidden',
-      border: '1px solid #263344'
-    }}>
-      <MapContainer
-        key={`${location.latitude}-${location.longitude}`}
-        center={[location.latitude, location.longitude]}
-        zoom={11}
-        style={{ height: '100%', width: '100%' }}
-      >
-        <TileLayer
-          attribution='&copy; OpenStreetMap contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+    <div className="map-wrapper">
+      <div className="map-toolbar">
+        <span className="map-hint">
+          Click anywhere on the map to inspect air quality at those coordinates.
+        </span>
+        <span className="map-coords">
+          {location.latitude.toFixed(3)}°, {location.longitude.toFixed(3)}°
+        </span>
+      </div>
 
-        <CircleMarker
+      <div
+        className="map-frame"
+        aria-label={`Interactive pollution map centered on ${city}`}
+      >
+        <MapContainer
           center={[location.latitude, location.longitude]}
-          radius={22}
-          pathOptions={{
-            color: getColor(aqi ?? 0),
-            fillColor: getColor(aqi ?? 0),
-            fillOpacity: 0.65
-          }}
+          zoom={11}
+          style={{ height: "100%", width: "100%" }}
         >
-          <Popup>
-            <strong>{city}</strong>
-            <br />
-            US AQI: {aqi ?? 'Unavailable'}
-          </Popup>
-        </CircleMarker>
-      </MapContainer>
+          <MapViewController
+            latitude={location.latitude}
+            longitude={location.longitude}
+          />
+          <MapClickHandler onSelectCoordinates={onSelectCoordinates} />
+
+          <TileLayer
+            attribution="&copy; OpenStreetMap contributors"
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+
+          {savedLocations
+            .filter(
+              (saved) =>
+                Math.abs(saved.latitude - location.latitude) > 0.01 ||
+                Math.abs(saved.longitude - location.longitude) > 0.01
+            )
+            .map((saved) => (
+              <CircleMarker
+                key={`${saved.name}-${saved.latitude}-${saved.longitude}`}
+                center={[saved.latitude, saved.longitude]}
+                radius={11}
+                pathOptions={{
+                  color: "#edf4f1",
+                  weight: 2,
+                  fillColor: "#43d3a3",
+                  fillOpacity: 0.45
+                }}
+              >
+                <Popup>
+                  <div className="map-popup">
+                    <strong>{saved.name}</strong>
+                    {saved.country && <div>{saved.country}</div>}
+                    {onSelectSavedLocation && (
+                      <button
+                        type="button"
+                        className="map-popup-btn"
+                        onClick={() => onSelectSavedLocation(saved)}
+                      >
+                        Load Air Quality
+                      </button>
+                    )}
+                  </div>
+                </Popup>
+              </CircleMarker>
+            ))}
+
+          <CircleMarker
+            center={[location.latitude, location.longitude]}
+            radius={22}
+            pathOptions={{
+              color: activeCategory.color,
+              weight: 3,
+              fillColor: activeCategory.color,
+              fillOpacity: 0.55
+            }}
+          >
+            <Popup>
+              <div className="map-popup">
+                <strong>{city}</strong>
+                <div>
+                  US AQI:{" "}
+                  <strong>{aqi ?? "Unavailable"}</strong> ({activeCategory.label})
+                </div>
+                {loading && <div>Updating readings...</div>}
+              </div>
+            </Popup>
+          </CircleMarker>
+        </MapContainer>
+      </div>
+
+      <div className="map-scale" aria-label="AQI Color Legend">
+        {AQI_CATEGORIES.map((cat) => (
+          <div className="map-scale-item" key={cat.level}>
+            <span
+              className="map-scale-dot"
+              style={{ background: cat.color }}
+              aria-hidden="true"
+            />
+            <span>
+              {cat.label} ({cat.range})
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

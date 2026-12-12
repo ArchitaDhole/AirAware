@@ -1,5 +1,4 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Wind,
@@ -8,8 +7,6 @@ import {
   MapPin,
   HeartPulse,
   Info,
-  Search,
-  Bell,
   RefreshCw,
   Droplets,
   Sun,
@@ -21,31 +18,38 @@ import {
   ShieldCheck,
   Gauge,
   FlaskConical,
-  Leaf
+  Leaf,
+  Clock,
+  Bike,
+  Home,
+  AlertCircle
 } from "lucide-react";
 
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip
-} from "recharts";
-
-import PollutionMap from "./PollutionMap";
 import LandingPage from "./LandingPage";
+import LocationControls from "./components/LocationControls";
+import NotificationBell from "./components/NotificationBell";
 
 import {
+  AQI_CATEGORIES,
+  POLLUTANT_CONFIG,
   getCityCoordinates,
   getAirQuality,
-  getAQICategory
+  getAQICategory,
+  getPollutantStatus,
+  getDominantPollutant,
+  getUpcomingHourlyPoints,
+  getBestOutdoorWindow,
+  getUpcomingAlerts,
+  reverseGeocodeLocation
 } from "./services/airQuality";
 
 import "./App.css";
+
+const PollutionMap = lazy(() => import("./PollutionMap"));
+const AnalyticsView = lazy(() => import("./components/AnalyticsView"));
+const ForecastChart = lazy(() => import("./components/ForecastChart"));
+
+const SAVED_STORAGE_KEY = "airaware.savedLocations.v1";
 
 const navigation = [
   { name: "Dashboard", icon: LayoutDashboard },
@@ -55,124 +59,146 @@ const navigation = [
   { name: "About AirAware", icon: Info }
 ];
 
-const pollutants = [
-  {
-    key: "pm2_5",
-    name: "PM2.5",
-    fullName: "Fine Particulate Matter",
-    unit: "μg/m³",
-    icon: Wind,
-    description: "Tiny particles that can travel deep into the lungs."
-  },
-  {
-    key: "pm10",
-    name: "PM10",
-    fullName: "Coarse Particulate Matter",
-    unit: "μg/m³",
-    icon: Droplets,
-    description: "Dust, pollen and other larger airborne particles."
-  },
-  {
-    key: "nitrogen_dioxide",
-    name: "NO₂",
-    fullName: "Nitrogen Dioxide",
-    unit: "μg/m³",
-    icon: FlaskConical,
-    description: "A gas commonly produced by traffic and combustion."
-  },
-  {
-    key: "ozone",
-    name: "O₃",
-    fullName: "Ground-level Ozone",
-    unit: "μg/m³",
-    icon: Sun,
-    description: "A pollutant that forms through reactions in sunlight."
-  },
-  {
-    key: "carbon_monoxide",
-    name: "CO",
-    fullName: "Carbon Monoxide",
-    unit: "μg/m³",
-    icon: Cloud,
-    description: "A gas produced by incomplete fuel combustion."
-  },
-  {
-    key: "sulphur_dioxide",
-    name: "SO₂",
-    fullName: "Sulphur Dioxide",
-    unit: "μg/m³",
-    icon: Activity,
-    description: "A gas associated with burning sulphur-containing fuels."
+const pollutantIcons = {
+  pm2_5: Wind,
+  pm10: Droplets,
+  nitrogen_dioxide: FlaskConical,
+  ozone: Sun,
+  carbon_monoxide: Cloud,
+  sulphur_dioxide: Activity
+};
+
+function readSavedLocations() {
+  try {
+    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
-];
-
-const healthCategories = [
-  {
-    range: "0–50",
-    label: "Good",
-    color: "#43d3a3",
-    advice: "Air quality is satisfactory. Outdoor activities are generally suitable."
-  },
-  {
-    range: "51–100",
-    label: "Moderate",
-    color: "#e6b85b",
-    advice: "Air quality is acceptable. Unusually sensitive people may experience some effects."
-  },
-  {
-    range: "101–150",
-    label: "Unhealthy for Sensitive Groups",
-    color: "#ed9855",
-    advice: "Sensitive individuals should consider reducing prolonged outdoor exertion."
-  },
-  {
-    range: "151–200",
-    label: "Unhealthy",
-    color: "#e45c5c",
-    advice: "Consider limiting prolonged outdoor activities, especially if sensitive to pollution."
-  },
-  {
-    range: "201–300",
-    label: "Very Unhealthy",
-    color: "#b47bd8",
-    advice: "Health alert: reduce outdoor exposure and follow local health guidance."
-  },
-  {
-    range: "301+",
-    label: "Hazardous",
-    color: "#bd536a",
-    advice: "Avoid prolonged outdoor exposure and follow official health advisories."
-  }
-];
-
-function formatTime(time) {
-  if (!time) return "--";
-
-  return new Date(time).toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit"
-  });
 }
 
-function getPollutantStatus(value, key) {
-  if (value === null || value === undefined) return "Unavailable";
-
-  const limits = {
-    pm2_5: [12, 35, 55],
-    pm10: [54, 154, 254],
-    nitrogen_dioxide: [53, 100, 360],
-    ozone: [54, 70, 85],
-    carbon_monoxide: [4000, 8000, 12000],
-    sulphur_dioxide: [35, 75, 185]
-  };
-
-  const thresholds = limits[key] || [50, 100, 150];
-
-  if (value <= thresholds[0]) return "Low";
-  if (value <= thresholds[1]) return "Moderate";
-  if (value <= thresholds[2]) return "High";
-
-  return "Very High";
+function getActionRecommendations(level) {
+  switch (level) {
+    case "good":
+      return [
+        {
+          icon: Activity,
+          title: "Outdoor Exercise",
+          text: "Ideal conditions for running, cycling, and outdoor sports."
+        },
+        {
+          icon: Home,
+          title: "Indoor Ventilation",
+          text: "Open windows to refresh indoor air naturally without energy-heavy purifiers."
+        },
+        {
+          icon: Bike,
+          title: "Sustainable Commute",
+          text: "Great time to walk, cycle, or use public transit to keep emissions low."
+        },
+        {
+          icon: ShieldCheck,
+          title: "Sensitive Groups",
+          text: "No special air-quality precautions needed for sensitive individuals."
+        }
+      ];
+    case "moderate":
+      return [
+        {
+          icon: Activity,
+          title: "Outdoor Exercise",
+          text: "Generally suitable for most people; monitor comfort during intense workouts."
+        },
+        {
+          icon: Home,
+          title: "Indoor Ventilation",
+          text: "Ventilate during the cleanest forecast window rather than rush-hour peaks."
+        },
+        {
+          icon: Bike,
+          title: "Sustainable Commute",
+          text: "Prefer low-traffic green corridors when walking or cycling."
+        },
+        {
+          icon: ShieldCheck,
+          title: "Sensitive Groups",
+          text: "People with asthma or heart conditions should consider lighter outdoor exertion."
+        }
+      ];
+    case "sensitive":
+      return [
+        {
+          icon: Activity,
+          title: "Outdoor Exercise",
+          text: "Shorten prolonged outdoor workouts and shift activity to the cleanest forecast hours."
+        },
+        {
+          icon: Home,
+          title: "Indoor Ventilation",
+          text: "Keep roadside windows closed during peak traffic; use HEPA filtration if available."
+        },
+        {
+          icon: Bike,
+          title: "Sustainable Commute",
+          text: "Choose public transit or carpooling over congested open-road cycling."
+        },
+        {
+          icon: ShieldCheck,
+          title: "Sensitive Groups",
+          text: "Children, older adults, and respiratory patients should reduce outdoor exposure."
+        }
+      ];
+    case "unhealthy":
+    case "very-unhealthy":
+    case "hazardous":
+      return [
+        {
+          icon: Activity,
+          title: "Outdoor Exercise",
+          text: "Move workouts indoors and avoid strenuous outdoor physical exertion."
+        },
+        {
+          icon: Home,
+          title: "Indoor Ventilation",
+          text: "Keep windows sealed, run air filtration, and avoid indoor smoke or incense."
+        },
+        {
+          icon: Bike,
+          title: "Sustainable Commute",
+          text: "Work remotely if possible, use enclosed transit, and wear a well-fitted N95/KN95 mask outdoors."
+        },
+        {
+          icon: ShieldCheck,
+          title: "Sensitive Groups",
+          text: "Stay indoors as much as possible and follow local public-health advisories."
+        }
+      ];
+    default:
+      return [
+        {
+          icon: Activity,
+          title: "Outdoor Activity",
+          text: "Check local readings once air-quality telemetry is available."
+        },
+        {
+          icon: Home,
+          title: "Indoor Air",
+          text: "Maintain clean indoor ventilation away from direct traffic exhaust."
+        },
+        {
+          icon: Bike,
+          title: "Low-Emission Travel",
+          text: "Choosing transit, walking, or cycling helps cut urban NO₂ and PM2.5 emissions."
+        },
+        {
+          icon: ShieldCheck,
+          title: "Stay Informed",
+          text: "Retry data loading or select another city to view live advisories."
+        }
+      ];
+  }
 }
 
 function App() {
@@ -182,52 +208,106 @@ function App() {
   const [city, setCity] = useState("Pune");
   const [location, setLocation] = useState(null);
   const [airData, setAirData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [savedLocations, setSavedLocations] = useState(readSavedLocations);
+
+  const requestControllerRef = useRef(null);
+  const lastActionRef = useRef({ type: "city", value: "Pune" });
 
   const current = airData?.current;
   const hourly = airData?.hourly;
 
   const aqi = current?.us_aqi;
-  const category = aqi !== undefined ? getAQICategory(aqi) : null;
+  const category = aqi !== undefined && aqi !== null ? getAQICategory(aqi) : null;
 
-  // Load air quality using a city name
-  const loadCity = async (cityName = cityInput) => {
-    const searchCity = cityName.trim();
-
-    if (!searchCity) {
-      setError("Please enter a city name.");
-      return;
+  const startManagedRequest = useCallback(() => {
+    if (requestControllerRef.current) {
+      requestControllerRef.current.abort();
     }
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    return controller;
+  }, []);
 
-    setLoading(true);
-    setError("");
+  const loadByCoordinates = useCallback(
+    async (place, updateInput = true) => {
+      const controller = startManagedRequest();
+      lastActionRef.current = { type: "coords", value: place };
 
-    try {
-      const coordinates = await getCityCoordinates(searchCity);
+      setLoading(true);
+      setError("");
 
-      const airQuality = await getAirQuality(
-        coordinates.latitude,
-        coordinates.longitude
-      );
+      try {
+        const airQuality = await getAirQuality(
+          place.latitude,
+          place.longitude,
+          controller.signal
+        );
 
-      setLocation(coordinates);
-      setAirData(airQuality);
-      setCity(coordinates.name);
-      setCityInput(coordinates.name);
-      setLastUpdated(new Date());
-    } catch (err) {
-      setError(err.message || "Something went wrong. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
+        setLocation(place);
+        setAirData(airQuality);
+        setCity(place.name);
+        if (updateInput) {
+          setCityInput(place.name);
+        }
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setError(err.message || "Unable to fetch air-quality data. Please try again.");
+      } finally {
+        if (requestControllerRef.current === controller) {
+          setLoading(false);
+        }
+      }
+    },
+    [startManagedRequest]
+  );
 
-  // Detect the user's current location
-  const detectLocation = () => {
+  const loadCity = useCallback(
+    async (cityName) => {
+      const searchCity = cityName.trim();
+
+      if (!searchCity) {
+        setError("Please enter a city name.");
+        return;
+      }
+
+      const controller = startManagedRequest();
+      lastActionRef.current = { type: "city", value: searchCity };
+
+      setLoading(true);
+      setError("");
+
+      try {
+        const coordinates = await getCityCoordinates(searchCity, controller.signal);
+        const airQuality = await getAirQuality(
+          coordinates.latitude,
+          coordinates.longitude,
+          controller.signal
+        );
+
+        setLocation(coordinates);
+        setAirData(airQuality);
+        setCity(coordinates.name);
+        setCityInput(coordinates.name);
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setError(err.message || "Something went wrong. Please try again.");
+      } finally {
+        if (requestControllerRef.current === controller) {
+          setLoading(false);
+        }
+      }
+    },
+    [startManagedRequest]
+  );
+
+  const detectLocation = useCallback(() => {
     if (!navigator.geolocation) {
       setError("Your browser does not support location detection.");
       return;
@@ -238,27 +318,27 @@ function App() {
 
     navigator.geolocation.getCurrentPosition(
       async (position) => {
+        const controller = startManagedRequest();
         try {
           const { latitude, longitude } = position.coords;
 
-          const airQuality = await getAirQuality(latitude, longitude);
+          const [airQuality, resolvedPlace] = await Promise.all([
+            getAirQuality(latitude, longitude, controller.signal),
+            reverseGeocodeLocation(latitude, longitude, controller.signal)
+          ]);
 
-          const coordinates = {
-            latitude,
-            longitude,
-            name: "Your Current Location",
-            country: "Device location"
-          };
-
-          setLocation(coordinates);
+          lastActionRef.current = { type: "coords", value: resolvedPlace };
+          setLocation(resolvedPlace);
           setAirData(airQuality);
-          setCity("Your Current Location");
-          setCityInput("");
-          setLastUpdated(new Date());
-        } catch {
-          setError(
-            "Unable to retrieve air-quality data for your current location."
+          setCity(resolvedPlace.name);
+          setCityInput(
+            resolvedPlace.name === "Selected Location" ? "" : resolvedPlace.name
           );
+          setLastUpdated(new Date());
+        } catch (err) {
+          if (err.name !== "AbortError") {
+            setError("Unable to retrieve air-quality data for your current location.");
+          }
         } finally {
           setLocationLoading(false);
         }
@@ -271,7 +351,6 @@ function App() {
         } else {
           setError("Location request timed out. Please try again.");
         }
-
         setLocationLoading(false);
       },
       {
@@ -280,91 +359,172 @@ function App() {
         maximumAge: 300000
       }
     );
-  };
+  }, [startManagedRequest]);
 
-  // Refresh using the currently selected coordinates
-  const refreshAirQuality = async () => {
-    if (!location) {
-      loadCity(city);
+  const inspectMapCoordinates = useCallback(
+    async (latitude, longitude) => {
+      const controller = startManagedRequest();
+      setLoading(true);
+      setError("");
+
+      try {
+        const [airQuality, resolvedPlace] = await Promise.all([
+          getAirQuality(latitude, longitude, controller.signal),
+          reverseGeocodeLocation(latitude, longitude, controller.signal)
+        ]);
+
+        lastActionRef.current = { type: "coords", value: resolvedPlace };
+        setLocation(resolvedPlace);
+        setAirData(airQuality);
+        setCity(resolvedPlace.name);
+        setCityInput(
+          resolvedPlace.name === "Selected Location" ? "" : resolvedPlace.name
+        );
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setError(err.message || "Unable to inspect selected coordinates.");
+      } finally {
+        if (requestControllerRef.current === controller) {
+          setLoading(false);
+        }
+      }
+    },
+    [startManagedRequest]
+  );
+
+  const refreshAirQuality = useCallback(async () => {
+    if (location) {
+      await loadByCoordinates(location, false);
       return;
     }
 
-    setLoading(true);
-    setError("");
+    const last = lastActionRef.current;
+    if (last.type === "coords" && last.value) {
+      await loadByCoordinates(last.value, false);
+    } else {
+      await loadCity(last.value || city);
+    }
+  }, [location, loadByCoordinates, loadCity, city]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+
+    (async () => {
+      try {
+        const coordinates = await getCityCoordinates("Pune", controller.signal);
+        const airQuality = await getAirQuality(
+          coordinates.latitude,
+          coordinates.longitude,
+          controller.signal
+        );
+        setLocation(coordinates);
+        setAirData(airQuality);
+        setCity(coordinates.name);
+        setCityInput(coordinates.name);
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message || "Unable to load initial air-quality data.");
+        }
+      } finally {
+        if (requestControllerRef.current === controller) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     try {
-      const updatedData = await getAirQuality(
-        location.latitude,
-        location.longitude
-      );
+      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedLocations));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedLocations]);
 
-      setAirData(updatedData);
-      setLastUpdated(new Date());
-    } catch (err) {
-      setError(
-        err.message || "Unable to refresh air-quality data. Please try again."
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, []);
+
+  const upcomingHourlyData = useMemo(
+    () => getUpcomingHourlyPoints(hourly, current?.time, 24),
+    [hourly, current?.time]
+  );
+
+  const bestWindow = useMemo(
+    () => getBestOutdoorWindow(upcomingHourlyData),
+    [upcomingHourlyData]
+  );
+
+  const upcomingAlerts = useMemo(
+    () => getUpcomingAlerts(upcomingHourlyData),
+    [upcomingHourlyData]
+  );
+
+  const dominantPollutant = useMemo(() => getDominantPollutant(current), [current]);
+
+  const pollutantValues = useMemo(
+    () =>
+      POLLUTANT_CONFIG.map((pollutant) => ({
+        ...pollutant,
+        icon: pollutantIcons[pollutant.key] || Activity,
+        value: current?.[pollutant.key]
+      })),
+    [current]
+  );
+
+  const isCurrentSaved = useMemo(() => {
+    if (!location) return false;
+    return savedLocations.some(
+      (item) =>
+        Math.abs(item.latitude - location.latitude) < 0.01 &&
+        Math.abs(item.longitude - location.longitude) < 0.01
+    );
+  }, [location, savedLocations]);
+
+  const toggleSaveLocation = () => {
+    if (!location) return;
+    if (isCurrentSaved) {
+      setSavedLocations((prev) =>
+        prev.filter(
+          (item) =>
+            Math.abs(item.latitude - location.latitude) >= 0.01 ||
+            Math.abs(item.longitude - location.longitude) >= 0.01
+        )
       );
-    } finally {
-      setLoading(false);
+    } else {
+      setSavedLocations((prev) => [
+        {
+          name: city,
+          admin1: location.admin1 || "",
+          country: location.country || "",
+          latitude: location.latitude,
+          longitude: location.longitude
+        },
+        ...prev.slice(0, 5)
+      ]);
     }
   };
 
-  useEffect(() => {
-    loadCity("Pune");
-  }, []);
-
-  const hourlyChartData = useMemo(() => {
-    if (!hourly?.time || !hourly?.us_aqi) return [];
-
-    const currentTime = current?.time
-      ? new Date(current.time).getTime()
-      : Date.now();
-
-    return hourly.time
-      .map((time, index) => ({
-        time,
-        timestamp: new Date(time).getTime(),
-        aqi: hourly.us_aqi[index],
-        pm25: hourly.pm2_5?.[index],
-        pm10: hourly.pm10?.[index]
-      }))
-      .filter(
+  const removeSavedLocation = (target) => {
+    setSavedLocations((prev) =>
+      prev.filter(
         (item) =>
-          item.timestamp >= currentTime &&
-          item.aqi !== null &&
-          item.aqi !== undefined
+          Math.abs(item.latitude - target.latitude) >= 0.01 ||
+          Math.abs(item.longitude - target.longitude) >= 0.01
       )
-      .slice(0, 24)
-      .map((item) => ({
-        ...item,
-        label: formatTime(item.time)
-      }));
-  }, [hourly, current]);
-
-  const analyticsData = useMemo(() => {
-    if (!hourly?.time) return [];
-
-    return hourly.time
-      .map((time, index) => ({
-        time,
-        label: formatTime(time),
-        aqi: hourly.us_aqi?.[index],
-        pm25: hourly.pm2_5?.[index]
-      }))
-      .filter(
-        (item) =>
-          item.aqi !== null &&
-          item.aqi !== undefined &&
-          item.pm25 !== null &&
-          item.pm25 !== undefined
-      )
-      .slice(0, 24);
-  }, [hourly]);
-
-  const pollutantValues = pollutants.map((pollutant) => ({
-    ...pollutant,
-    value: current?.[pollutant.key]
-  }));
+    );
+  };
 
   const handleSearch = (event) => {
     event.preventDefault();
@@ -376,19 +536,28 @@ function App() {
     setMobileMenuOpen(false);
   };
 
+  const formatMetric = (value) =>
+    value !== undefined && value !== null && !Number.isNaN(Number(value))
+      ? Number(value).toFixed(1)
+      : "--";
+
   const renderSidebar = () => (
-    <aside className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}>
+    <aside
+      className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}
+      aria-label="Primary navigation"
+    >
       <div className="brand">
-        <div className="brand-icon">
+        <div className="brand-icon" aria-hidden="true">
           <Wind size={23} />
         </div>
 
         <span>AirAware</span>
 
         <button
+          type="button"
           className="mobile-close"
           onClick={() => setMobileMenuOpen(false)}
-          aria-label="Close menu"
+          aria-label="Close navigation menu"
         >
           <X size={20} />
         </button>
@@ -399,20 +568,21 @@ function App() {
       <nav>
         {navigation.map((item) => {
           const Icon = item.icon;
+          const isActive = activePage === item.name;
 
           return (
             <button
+              type="button"
               key={item.name}
-              className={`nav-item ${
-                activePage === item.name ? "active" : ""
-              }`}
+              className={`nav-item ${isActive ? "active" : ""}`}
+              aria-current={isActive ? "page" : undefined}
               onClick={() => changePage(item.name)}
             >
-              <Icon size={19} />
+              <Icon size={19} aria-hidden="true" />
               <span>{item.name}</span>
 
-              {activePage === item.name && (
-                <ChevronRight size={16} className="nav-arrow" />
+              {isActive && (
+                <ChevronRight size={16} className="nav-arrow" aria-hidden="true" />
               )}
             </button>
           );
@@ -421,588 +591,385 @@ function App() {
 
       <div className="sidebar-bottom">
         <div className="eco-card">
-          <Leaf size={22} />
-          <h4>Breathe better.</h4>
-          <p>Stay informed about the air around you.</p>
+          <Leaf size={22} aria-hidden="true" />
+          <h4>Breathe smarter.</h4>
+          <p>Plan cleaner outdoor windows and track local pollution drivers.</p>
         </div>
 
-        <div className="sidebar-version">AIR AWARE · VERSION 1.0</div>
+        <div className="sidebar-version">AIRAWARE · SUSTAINABILITY EDITION</div>
       </div>
     </aside>
   );
 
-  const renderTopbar = () => (
-    <header className="topbar">
-      <button
-        className="mobile-menu"
-        onClick={() => setMobileMenuOpen(true)}
-        aria-label="Open menu"
-      >
-        <Menu size={22} />
-      </button>
+  const renderTopbar = () => {
+    const statusLabel = loading
+      ? "SYNCING..."
+      : error
+        ? "DATA ISSUE"
+        : "LIVE DATA";
 
-      <div>
-        <span className="topbar-subtitle">ENVIRONMENT MONITORING</span>
-        <h2>{activePage}</h2>
-      </div>
-
-      <div className="top-actions">
-        <div className="live">
-          <span className="live-dot" />
-          LIVE DATA
-        </div>
-
+    return (
+      <header className="topbar">
         <button
-          className="notification-button"
-          title="Data information"
-          onClick={() =>
-            alert("Air quality data is provided by Open-Meteo.")
-          }
-        >
-          <Bell size={18} />
-        </button>
-      </div>
-    </header>
-  );
-
-  // Search and location detection controls
-  const renderSearch = () => (
-    <div className="location-row">
-      <div className="location">
-        <MapPin size={19} />
-
-        <div>
-          <span>SELECTED LOCATION</span>
-          <h3>
-            {city}
-            {location?.admin1 ? `, ${location.admin1}` : ""}
-          </h3>
-          <small>{location?.country || "Searching for location..."}</small>
-        </div>
-      </div>
-
-      <div className="location-controls">
-        <form className="search-box" onSubmit={handleSearch}>
-          <Search size={18} />
-
-          <input
-            value={cityInput}
-            onChange={(event) => setCityInput(event.target.value)}
-            placeholder="Search a city..."
-            aria-label="Search city"
-          />
-
-          <button type="submit" disabled={loading || locationLoading}>
-            {loading ? "..." : "Search"}
-          </button>
-        </form>
-
-        <button
-          className="refresh location-button"
-          onClick={detectLocation}
-          disabled={loading || locationLoading}
           type="button"
+          className="mobile-menu"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label="Open navigation menu"
+          aria-expanded={mobileMenuOpen}
         >
-          <MapPin size={16} />
-          {locationLoading ? "Detecting..." : "Use My Location"}
+          <Menu size={22} />
         </button>
+
+        <div className="topbar-title">
+          <span className="topbar-subtitle">ENVIRONMENT MONITORING</span>
+          <h2>{activePage}</h2>
+        </div>
+
+        <div className="top-actions">
+          <div className={`live ${error ? "live-error" : ""}`}>
+            <span className="live-dot" aria-hidden="true" />
+            {statusLabel}
+          </div>
+
+          <NotificationBell
+            city={city}
+            alerts={upcomingAlerts}
+            aqi={aqi}
+            category={category}
+          />
+        </div>
+      </header>
+    );
+  };
+
+  const searchControlsSlot = (
+    <LocationControls
+      city={city}
+      cityInput={cityInput}
+      setCityInput={setCityInput}
+      location={location}
+      loading={loading}
+      locationLoading={locationLoading}
+      onSearchSubmit={handleSearch}
+      onSelectSuggestion={(place) => loadByCoordinates(place, true)}
+      onDetectLocation={detectLocation}
+      savedLocations={savedLocations}
+      isCurrentSaved={isCurrentSaved}
+      onToggleSaveLocation={toggleSaveLocation}
+      onSelectSavedLocation={(place) => loadByCoordinates(place, true)}
+      onRemoveSavedLocation={removeSavedLocation}
+    />
+  );
+
+  const errorBannerSlot = error ? (
+    <div className="error-message" role="alert" aria-live="polite">
+      <div className="error-content">
+        <AlertCircle size={18} aria-hidden="true" />
+        <span>{error}</span>
       </div>
+      <button type="button" className="retry-btn" onClick={refreshAirQuality}>
+        Retry
+      </button>
     </div>
-  );
+  ) : null;
 
-  const renderError = () =>
-    error ? <div className="error-message">{error}</div> : null;
+  const renderDashboard = () => {
+    const isInitialLoad = loading && !current;
+    const actionRecommendations = getActionRecommendations(category?.level);
 
-  const renderDashboard = () => (
-    <>
-      <section className="welcome">
-        <div>
-          <span className="welcome-label">AIR QUALITY OVERVIEW</span>
-          <h1>Good day. Stay air-aware.</h1>
-          <p>
-            Explore air quality conditions and understand the pollutants
-            around {city}.
-          </p>
-        </div>
-
-        <div className="welcome-icon">
-          <Wind size={75} />
-        </div>
-      </section>
-
-      {renderSearch()}
-      {renderError()}
-
-      <section className="stats-grid">
-        <div className="aqi-card">
-          <div className="card-heading">
-            <div>
-              <span>US AIR QUALITY INDEX</span>
-              <h3>Current AQI</h3>
-            </div>
-            <Gauge size={22} />
+    return (
+      <>
+        <section className="welcome">
+          <div>
+            <span className="welcome-label">AIR QUALITY OVERVIEW</span>
+            <h1>Good day. Stay air-aware.</h1>
+            <p>
+              Explore real-time air quality conditions, clean-air outdoor
+              windows, and pollutant drivers around {city}.
+            </p>
           </div>
 
-          {loading && !current ? (
-            <div className="placeholder">Loading air quality...</div>
-          ) : (
-            <>
-              <div
-                className="aqi-value"
-                style={{ color: category?.color || "#43d3a3" }}
-              >
-                {aqi ?? "--"}
-              </div>
+          <div className="welcome-icon" aria-hidden="true">
+            <Wind size={75} />
+          </div>
+        </section>
 
-              <div className="aqi-category">
-                <span
-                  className="aqi-status-dot"
-                  style={{
-                    background: category?.color || "#8293a5"
-                  }}
-                />
-                {category?.label || "Unavailable"}
-              </div>
+        {searchControlsSlot}
+        {errorBannerSlot}
 
-              <div className="aqi-bar">
+        <section className="stats-grid" aria-busy={loading}>
+          <div className="aqi-card">
+            <div className="card-heading">
+              <div>
+                <span>US AIR QUALITY INDEX</span>
+                <h3>Current AQI</h3>
+              </div>
+              <Gauge size={22} aria-hidden="true" />
+            </div>
+
+            {isInitialLoad ? (
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-lg" />
+                <div className="skeleton skeleton-sm" />
+                <div className="skeleton skeleton-bar" />
+              </div>
+            ) : (
+              <>
                 <div
-                  className="aqi-bar-fill"
-                  style={{
-                    width: `${Math.min((aqi || 0) / 5, 100)}%`,
-                    background: category?.color || "#43d3a3"
-                  }}
-                />
-              </div>
-
-              <div className="bar-labels">
-                <span>Good</span>
-                <span>Moderate</span>
-                <span>Hazardous</span>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="stat-card">
-          <div className="card-heading">
-            <span>FINE PARTICLES</span>
-            <Wind size={20} />
-          </div>
-
-          <div className="weather-value">
-            {current?.pm2_5 !== undefined
-              ? current.pm2_5.toFixed(1)
-              : "--"}
-            <small> μg/m³</small>
-          </div>
-
-          <p>PM2.5 concentration</p>
-          <span className="stat-note">Fine particulate matter</span>
-        </div>
-
-        <div className="stat-card">
-          <div className="card-heading">
-            <span>COARSE PARTICLES</span>
-            <Droplets size={20} />
-          </div>
-
-          <div className="weather-value">
-            {current?.pm10 !== undefined
-              ? current.pm10.toFixed(1)
-              : "--"}
-            <small> μg/m³</small>
-          </div>
-
-          <p>PM10 concentration</p>
-          <span className="stat-note">Coarse particulate matter</span>
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">POLLUTANT BREAKDOWN</span>
-            <h2>What's in the air?</h2>
-          </div>
-
-          <span className="updated">
-            <Activity size={13} /> CURRENT READINGS
-          </span>
-        </div>
-
-        <div className="pollutant-grid">
-          {pollutantValues.map((pollutant) => {
-            const Icon = pollutant.icon;
-
-            const status = getPollutantStatus(
-              pollutant.value,
-              pollutant.key
-            );
-
-            return (
-              <div className="pollutant-card" key={pollutant.key}>
-                <div className="pollutant-icon">
-                  <Icon size={21} />
+                  className="aqi-value"
+                  style={{ color: category?.color || "#8293a5" }}
+                >
+                  {aqi ?? "--"}
                 </div>
 
-                <div className="pollutant-title">
-                  <h3>{pollutant.name}</h3>
-                  <span>{pollutant.fullName}</span>
+                <div className="aqi-category">
+                  <span
+                    className="aqi-status-dot"
+                    style={{ background: category?.color || "#8293a5" }}
+                    aria-hidden="true"
+                  />
+                  <span>{category?.label || "Unavailable"}</span>
+                  {dominantPollutant && (
+                    <span className="dominant-chip">
+                      Primary: {dominantPollutant.name}
+                    </span>
+                  )}
                 </div>
 
-                <div className="pollutant-value">
-                  {pollutant.value !== undefined &&
-                  pollutant.value !== null
-                    ? pollutant.value.toFixed(1)
-                    : "--"}
-                  <small> {pollutant.unit}</small>
+                <div
+                  className="aqi-bar"
+                  role="progressbar"
+                  aria-valuenow={aqi ?? 0}
+                  aria-valuemin={0}
+                  aria-valuemax={500}
+                  aria-label="Current US AQI scale"
+                >
+                  <div
+                    className="aqi-bar-fill"
+                    style={{
+                      width: `${aqi !== null && aqi !== undefined ? Math.min(Math.max(aqi / 5, 4), 100) : 0}%`,
+                      background: category?.color || "#8293a5"
+                    }}
+                  />
                 </div>
 
-                <div className="pollutant-status">
-                  <span>{status}</span>
+                <div className="bar-labels">
+                  <span>0 Good</span>
+                  <span>100 Moderate</span>
+                  <span>300+ Hazardous</span>
                 </div>
-
-                <p>{pollutant.description}</p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="section chart-section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">AIR QUALITY TREND</span>
-            <h2>Hourly AQI forecast</h2>
+              </>
+            )}
           </div>
 
-          <button
-            className="refresh"
-            onClick={refreshAirQuality}
-            disabled={loading || locationLoading}
-          >
-            <RefreshCw size={15} />
-            {loading ? "Updating..." : "Refresh"}
-          </button>
-        </div>
-
-        <div className="chart">
-          {hourlyChartData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={280}>
-              <AreaChart data={hourlyChartData}>
-                <defs>
-                  <linearGradient
-                    id="aqiGradient"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="1"
-                  >
-                    <stop
-                      offset="0%"
-                      stopColor="#43d3a3"
-                      stopOpacity={0.35}
-                    />
-                    <stop
-                      offset="100%"
-                      stopColor="#43d3a3"
-                      stopOpacity={0}
-                    />
-                  </linearGradient>
-                </defs>
-
-                <CartesianGrid
-                  stroke="#263344"
-                  strokeDasharray="4 4"
-                  vertical={false}
-                />
-
-                <XAxis
-                  dataKey="label"
-                  stroke="#8293a5"
-                  tick={{ fontSize: 11 }}
-                  minTickGap={25}
-                />
-
-                <YAxis
-                  stroke="#8293a5"
-                  tick={{ fontSize: 11 }}
-                />
-
-                <Tooltip
-                  contentStyle={{
-                    background: "#142131",
-                    border: "1px solid #314557",
-                    borderRadius: 9,
-                    color: "#edf4f1"
-                  }}
-                  formatter={(value) => [value, "US AQI"]}
-                />
-
-                <Area
-                  type="monotone"
-                  dataKey="aqi"
-                  stroke="#43d3a3"
-                  strokeWidth={3}
-                  fill="url(#aqiGradient)"
-                  activeDot={{ r: 6 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="placeholder">
-              {loading ? "Loading chart..." : "Hourly data unavailable."}
+          <div className="stat-card">
+            <div className="card-heading">
+              <span>CLEANEST OUTDOOR WINDOW</span>
+              <Clock size={20} aria-hidden="true" />
             </div>
-          )}
-        </div>
-      </section>
 
-      <section className="section insight-section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">AIR QUALITY INSIGHTS</span>
-            <h2>Understanding your readings</h2>
+            {isInitialLoad ? (
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-md" />
+                <div className="skeleton skeleton-sm" />
+              </div>
+            ) : bestWindow ? (
+              <>
+                <div className="window-value">
+                  {bestWindow.startLabel} – {bestWindow.endLabel}
+                </div>
+                <p>
+                  Forecasted avg{" "}
+                  <strong style={{ color: bestWindow.category.color }}>
+                    US AQI {bestWindow.avgAqi} ({bestWindow.category.label})
+                  </strong>
+                </p>
+                <span className="stat-note">
+                  Best 3-hour window in the next 24h for exercise or natural
+                  indoor ventilation.
+                </span>
+              </>
+            ) : (
+              <>
+                <div className="window-value">--</div>
+                <p>Forecast window unavailable</p>
+                <span className="stat-note">
+                  Hourly forecast data is needed to calculate clean-air windows.
+                </span>
+              </>
+            )}
           </div>
-        </div>
 
-        <div className="insights-grid">
-          <div className="insight-card">
-            <Activity size={22} />
-            <h3>Current air quality</h3>
-            <p>
-              {category
-                ? `The current US AQI for ${city} is ${aqi}, classified as ${category.label}.`
-                : "Current air quality information is not available."}
-            </p>
+          <div className="stat-card">
+            <div className="card-heading">
+              <span>PARTICULATE MATTER</span>
+              <Droplets size={20} aria-hidden="true" />
+            </div>
+
+            {isInitialLoad ? (
+              <div className="skeleton-stack">
+                <div className="skeleton skeleton-md" />
+                <div className="skeleton skeleton-sm" />
+              </div>
+            ) : (
+              <>
+                <div className="pm-split">
+                  <div>
+                    <span className="pm-sublabel">PM2.5</span>
+                    <div className="weather-value">
+                      {formatMetric(current?.pm2_5)}
+                      <small> μg/m³</small>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="pm-sublabel">PM10</span>
+                    <div className="weather-value">
+                      {formatMetric(current?.pm10)}
+                      <small> μg/m³</small>
+                    </div>
+                  </div>
+                </div>
+                <p>WHO 24h guidelines: 15 μg/m³ (PM2.5) · 45 μg/m³ (PM10)</p>
+                <span className="stat-note">
+                  {dominantPollutant
+                    ? `Likely driver: ${dominantPollutant.sourceHint}`
+                    : "Inhalable fine and coarse airborne particles"}
+                </span>
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">POLLUTANT BREAKDOWN</span>
+              <h2>What&apos;s in the air?</h2>
+            </div>
+
+            <span className="updated">
+              <Activity size={13} aria-hidden="true" /> CURRENT READINGS
+            </span>
           </div>
 
-          <div className="insight-card">
-            <Droplets size={22} />
-            <h3>Particulate matter</h3>
-            <p>
-              PM2.5 and PM10 are two different sizes of airborne particles.
-              Their concentrations help describe particulate pollution.
-            </p>
+          <div className="pollutant-grid">
+            {pollutantValues.map((pollutant) => {
+              const Icon = pollutant.icon;
+              const status = getPollutantStatus(pollutant.value, pollutant.key);
+
+              return (
+                <div className="pollutant-card" key={pollutant.key}>
+                  <div className="pollutant-top">
+                    <div className="pollutant-icon" aria-hidden="true">
+                      <Icon size={21} />
+                    </div>
+                    <span
+                      className="pollutant-status"
+                      style={{ color: status.color, background: status.bg }}
+                    >
+                      {status.label}
+                    </span>
+                  </div>
+
+                  <div className="pollutant-title">
+                    <h3>{pollutant.name}</h3>
+                    <span>{pollutant.fullName}</span>
+                  </div>
+
+                  <div className="pollutant-value">
+                    {formatMetric(pollutant.value)}
+                    <small> {pollutant.unit}</small>
+                  </div>
+
+                  <div className="pollutant-guideline">
+                    {pollutant.whoPeriod}: {pollutant.whoGuideline} {pollutant.unit}
+                  </div>
+
+                  <p>{pollutant.description}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="section chart-section">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">AIR QUALITY TREND</span>
+              <h2>Upcoming 24-hour AQI forecast</h2>
+            </div>
+
+            <button
+              type="button"
+              className="refresh"
+              onClick={refreshAirQuality}
+              disabled={loading || locationLoading}
+            >
+              <RefreshCw
+                size={15}
+                className={loading ? "spin" : ""}
+                aria-hidden="true"
+              />
+              {loading ? "Updating..." : "Refresh"}
+            </button>
           </div>
 
-          <div className="insight-card">
-            <ShieldCheck size={22} />
-            <h3>Stay informed</h3>
-            <p>
-              AQI is an indicator, not a medical diagnosis. Follow local
-              advisories when air quality is poor.
-            </p>
+          <div className="chart">
+            {upcomingHourlyData.length > 0 ? (
+              <Suspense
+                fallback={<div className="placeholder">Loading forecast chart...</div>}
+              >
+                <ForecastChart data={upcomingHourlyData} />
+              </Suspense>
+            ) : (
+              <div className="placeholder">
+                {loading ? "Loading forecast chart..." : "Hourly forecast data unavailable."}
+              </div>
+            )}
           </div>
-        </div>
-      </section>
-    </>
-  );
+        </section>
 
-  const renderAnalytics = () => (
-    <>
-      {renderSearch()}
-      {renderError()}
-
-      <section className="welcome">
-        <div>
-          <span className="welcome-label">DATA & TRENDS</span>
-          <h1>Air Quality Analytics</h1>
-          <p>
-            Explore hourly air quality and particulate matter estimates
-            for {city}.
-          </p>
-        </div>
-
-        <div className="welcome-icon">
-          <BarChart3 size={75} />
-        </div>
-      </section>
-
-      <section className="stats-grid">
-        <div className="stat-card">
-          <div className="card-heading">
-            <span>CURRENT US AQI</span>
-            <Gauge size={20} />
+        <section className="section insight-section">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">SUSTAINABILITY &amp; ACTION</span>
+              <h2>Smart guidance for {city}</h2>
+            </div>
           </div>
-          <div className="weather-value">{aqi ?? "--"}</div>
-          <p>{category?.label || "Unavailable"}</p>
-        </div>
 
-        <div className="stat-card">
-          <div className="card-heading">
-            <span>PM2.5</span>
-            <Wind size={20} />
+          <div className="insights-grid">
+            {actionRecommendations.slice(0, 3).map((rec) => {
+              const Icon = rec.icon;
+              return (
+                <div className="insight-card" key={rec.title}>
+                  <Icon size={22} aria-hidden="true" />
+                  <h3>{rec.title}</h3>
+                  <p>{rec.text}</p>
+                </div>
+              );
+            })}
           </div>
-          <div className="weather-value">
-            {current?.pm2_5 !== undefined
-              ? current.pm2_5.toFixed(1)
-              : "--"}
-            <small> μg/m³</small>
-          </div>
-          <p>Fine particulate matter</p>
-        </div>
-
-        <div className="stat-card">
-          <div className="card-heading">
-            <span>PM10</span>
-            <Droplets size={20} />
-          </div>
-          <div className="weather-value">
-            {current?.pm10 !== undefined
-              ? current.pm10.toFixed(1)
-              : "--"}
-            <small> μg/m³</small>
-          </div>
-          <p>Coarse particulate matter</p>
-        </div>
-      </section>
-
-      <section className="section chart-section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">24-HOUR OVERVIEW</span>
-            <h2>AQI trend</h2>
-          </div>
-        </div>
-
-        <div className="chart">
-          {analyticsData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <AreaChart data={analyticsData}>
-                <defs>
-                  <linearGradient
-                    id="analyticsGradient"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="1"
-                  >
-                    <stop
-                      offset="0%"
-                      stopColor="#43d3a3"
-                      stopOpacity={0.3}
-                    />
-                    <stop
-                      offset="100%"
-                      stopColor="#43d3a3"
-                      stopOpacity={0}
-                    />
-                  </linearGradient>
-                </defs>
-
-                <CartesianGrid
-                  stroke="#263344"
-                  strokeDasharray="4 4"
-                  vertical={false}
-                />
-
-                <XAxis
-                  dataKey="label"
-                  stroke="#8293a5"
-                  tick={{ fontSize: 11 }}
-                  minTickGap={25}
-                />
-
-                <YAxis stroke="#8293a5" />
-
-                <Tooltip
-                  contentStyle={{
-                    background: "#142131",
-                    border: "1px solid #314557",
-                    borderRadius: 9
-                  }}
-                />
-
-                <Area
-                  type="monotone"
-                  dataKey="aqi"
-                  stroke="#43d3a3"
-                  strokeWidth={3}
-                  fill="url(#analyticsGradient)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="placeholder">Analytics data unavailable.</div>
-          )}
-        </div>
-      </section>
-
-      <section className="section chart-section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">PARTICULATE MATTER</span>
-            <h2>PM2.5 forecast</h2>
-          </div>
-        </div>
-
-        <div className="chart">
-          {analyticsData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={analyticsData}>
-                <CartesianGrid
-                  stroke="#263344"
-                  strokeDasharray="4 4"
-                  vertical={false}
-                />
-
-                <XAxis
-                  dataKey="label"
-                  stroke="#8293a5"
-                  tick={{ fontSize: 11 }}
-                  minTickGap={25}
-                />
-
-                <YAxis stroke="#8293a5" />
-
-                <Tooltip
-                  contentStyle={{
-                    background: "#142131",
-                    border: "1px solid #314557",
-                    borderRadius: 9
-                  }}
-                />
-
-                <Bar
-                  dataKey="pm25"
-                  fill="#43d3a3"
-                  radius={[5, 5, 0, 0]}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="placeholder">Forecast data unavailable.</div>
-          )}
-        </div>
-      </section>
-
-      <div className="about-note">
-        <h3>About these charts</h3>
-        <p>
-          These visualizations use hourly estimates and forecasts from
-          Open-Meteo. They are not direct measurements from every street
-          or monitoring station.
-        </p>
-      </div>
-    </>
-  );
+        </section>
+      </>
+    );
+  };
 
   const renderMap = () => (
     <>
-      {renderSearch()}
-      {renderError()}
+      {searchControlsSlot}
+      {errorBannerSlot}
 
       <section className="welcome">
         <div>
           <span className="welcome-label">LOCATION OVERVIEW</span>
-          <h1>Pollution Map</h1>
+          <h1>Interactive Pollution Map</h1>
           <p>
-            Explore the selected city's location and its current reported
-            air quality estimate.
+            Inspect {city}&apos;s air quality estimate, jump between saved
+            cities, or click anywhere on the map to sample local conditions.
           </p>
         </div>
 
-        <div className="welcome-icon">
+        <div className="welcome-icon" aria-hidden="true">
           <MapPin size={75} />
         </div>
       </section>
@@ -1010,21 +977,31 @@ function App() {
       <section className="section">
         <div className="section-heading">
           <div>
-            <span className="section-label">SELECTED CITY</span>
-            <h2>{city}</h2>
+            <span className="section-label">ACTIVE PIN</span>
+            <h2>
+              {city} · {category ? `US AQI ${aqi} (${category.label})` : "Unavailable"}
+            </h2>
           </div>
 
           <span className="updated">
-            <MapPin size={13} /> LOCATION VIEW
+            <MapPin size={13} aria-hidden="true" /> INTERACTIVE VIEW
           </span>
         </div>
 
         {location ? (
-          <PollutionMap
-            location={location}
-            aqi={aqi}
-            city={city}
-          />
+          <Suspense
+            fallback={<div className="placeholder">Loading interactive map...</div>}
+          >
+            <PollutionMap
+              location={location}
+              aqi={aqi}
+              city={city}
+              savedLocations={savedLocations}
+              onSelectCoordinates={inspectMapCoordinates}
+              onSelectSavedLocation={(place) => loadByCoordinates(place, true)}
+              loading={loading}
+            />
+          </Suspense>
         ) : (
           <div className="placeholder">
             {loading ? "Loading location..." : "Location unavailable."}
@@ -1032,146 +1009,192 @@ function App() {
         )}
 
         <p className="map-legend">
-          <strong>Note:</strong> The marker identifies the selected city's
-          coordinates and displays its air-quality estimate. It does not
-          represent live pollution measurements at every point on the map.
+          <strong>Note:</strong> Air quality estimates reflect Open-Meteo
+          gridded environmental modeling at the selected coordinates rather than
+          street-level hardware sensors.
         </p>
       </section>
     </>
   );
 
-  const renderHealthGuide = () => (
-    <>
-      <section className="welcome">
-        <div>
-          <span className="welcome-label">HEALTH & AWARENESS</span>
-          <h1>Understand the air you breathe.</h1>
+  const renderHealthGuide = () => {
+    const actionRecommendations = getActionRecommendations(category?.level);
+
+    return (
+      <>
+        {searchControlsSlot}
+        {errorBannerSlot}
+
+        <section className="welcome">
+          <div>
+            <span className="welcome-label">HEALTH &amp; SUSTAINABILITY GUIDE</span>
+            <h1>Understand the air you breathe.</h1>
+            <p>
+              Actionable precautions, indoor ventilation guidance, and
+              low-emission habits calibrated to {city}&apos;s live AQI.
+            </p>
+          </div>
+
+          <div className="welcome-icon" aria-hidden="true">
+            <HeartPulse size={75} />
+          </div>
+        </section>
+
+        <section
+          className="health-current"
+          style={{ borderLeftColor: category?.color || "#43d3a3" }}
+        >
+          <span className="section-label">
+            CURRENT CONDITIONS · {city.toUpperCase()}
+          </span>
+
+          <h2 style={{ color: category?.color || "#43d3a3" }}>
+            {aqi ?? "--"}
+          </h2>
+
+          <h3>{category?.label || "Air quality unavailable"}</h3>
+
           <p>
-            Learn about AQI categories and general precautions associated
-            with different air-quality levels.
+            {category?.advice ||
+              "Current US AQI estimate is unavailable for the selected location."}
+          </p>
+        </section>
+
+        <section className="section">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">RECOMMENDED ACTIONS NOW</span>
+              <h2>Daily health &amp; eco-living tips</h2>
+            </div>
+          </div>
+
+          <div className="advice-grid">
+            {actionRecommendations.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div className="insight-card" key={item.title}>
+                  <Icon size={22} aria-hidden="true" />
+                  <h3>{item.title}</h3>
+                  <p>{item.text}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="section-heading">
+            <div>
+              <span className="section-label">US AQI REFERENCE</span>
+              <h2>What do the levels mean?</h2>
+            </div>
+          </div>
+
+          <div className="health-list">
+            {AQI_CATEGORIES.map((item) => {
+              const isCurrentBracket = category?.level === item.level;
+              return (
+                <div
+                  className={`health-item ${isCurrentBracket ? "current-bracket" : ""}`}
+                  key={item.label}
+                >
+                  <div
+                    className="health-color"
+                    style={{ background: item.color }}
+                    aria-hidden="true"
+                  />
+
+                  <div>
+                    <h3>
+                      {item.label}
+                      <span> · AQI {item.range}</span>
+                      {isCurrentBracket && (
+                        <span className="bracket-tag">CURRENT</span>
+                      )}
+                    </h3>
+                    <p>{item.advice}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="about-note">
+          <h3>Important disclaimer</h3>
+          <p>
+            AQI is an environmental indicator, not a medical diagnosis.
+            Individual sensitivity varies. If you experience respiratory or
+            cardiovascular symptoms, consult a qualified healthcare professional
+            and follow official local advisories.
           </p>
         </div>
-
-        <div className="welcome-icon">
-          <HeartPulse size={75} />
-        </div>
-      </section>
-
-      <section className="health-current">
-        <span className="section-label">
-          CURRENT CONDITIONS · {city.toUpperCase()}
-        </span>
-
-        <h2 style={{ color: category?.color || "#43d3a3" }}>
-          {aqi ?? "--"}
-        </h2>
-
-        <h3>{category?.label || "Air quality unavailable"}</h3>
-
-        <p>Current US AQI estimate for the selected location.</p>
-      </section>
-
-      <section className="section">
-        <div className="section-heading">
-          <div>
-            <span className="section-label">AQI REFERENCE</span>
-            <h2>What do the levels mean?</h2>
-          </div>
-        </div>
-
-        <div className="health-list">
-          {healthCategories.map((item) => (
-            <div className="health-item" key={item.label}>
-              <div
-                className="health-color"
-                style={{ background: item.color }}
-              />
-
-              <div>
-                <h3>
-                  {item.label}
-                  <span> · AQI {item.range}</span>
-                </h3>
-                <p>{item.advice}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <div className="about-note">
-        <h3>Remember</h3>
-        <p>
-          AQI is an environmental indicator, not a medical diagnosis.
-          Individual sensitivity can vary. If you have concerns about
-          symptoms or exposure, seek advice from a qualified health
-          professional and follow official local advisories.
-        </p>
-      </div>
-    </>
-  );
+      </>
+    );
+  };
 
   const renderAbout = () => (
     <>
       <section className="about-hero">
-        <div className="brand-icon">
+        <div className="brand-icon" aria-hidden="true">
           <Wind size={30} />
         </div>
 
         <h2>AirAware</h2>
-        <p>Know the air. Understand your environment.</p>
+        <p>Know the air. Act sustainably. Protect your environment.</p>
       </section>
 
       <section className="about-grid">
         <div className="stat-card">
-          <Activity size={25} />
+          <Activity size={25} aria-hidden="true" />
           <h3>Monitor</h3>
-          <p>Explore air quality estimates for selected cities.</p>
+          <p>
+            Track real-time US AQI, 6 key pollutants, and optimal clean-air
+            outdoor windows across any city or coordinates.
+          </p>
         </div>
 
         <div className="stat-card">
-          <BarChart3 size={25} />
+          <BarChart3 size={25} aria-hidden="true" />
           <h3>Analyze</h3>
-          <p>Understand hourly trends and pollutant information.</p>
+          <p>
+            Benchmark 24-hour particulate forecasts against WHO guidelines and
+            compare air quality across cities side-by-side.
+          </p>
         </div>
 
         <div className="stat-card">
-          <HeartPulse size={25} />
-          <h3>Learn</h3>
-          <p>Discover AQI categories and general health guidance.</p>
+          <HeartPulse size={25} aria-hidden="true" />
+          <h3>Act</h3>
+          <p>
+            Turn raw pollution numbers into practical decisions on ventilation,
+            commuting, and personal exposure reduction.
+          </p>
         </div>
       </section>
 
       <section className="about-note">
-        <h3>Our purpose</h3>
+        <h3>Sustainability mission</h3>
         <p>
-          AirAware is an environmental awareness platform designed to make
-          air-quality information easier to understand. It brings together
-          AQI estimates, pollutant readings, visual analytics and general
-          health guidance in one dashboard.
+          AirAware bridges the gap between raw environmental telemetry and
+          daily sustainable action. By highlighting dominant pollutant sources
+          and clean-air windows, it empowers citizens and communities to reduce
+          exposure and support cleaner urban mobility.
         </p>
       </section>
 
       <section className="about-note">
-        <h3>Data source</h3>
+        <h3>Data sources &amp; standards</h3>
         <p>
-          Air-quality information is retrieved from the Open-Meteo Air
-          Quality API. City coordinates are retrieved using the Open-Meteo
-          Geocoding API.
+          Air-quality and forecast telemetry are retrieved live from the
+          Open-Meteo Air Quality API, city search uses the Open-Meteo Geocoding
+          API, map tiles are rendered from OpenStreetMap, and coordinate labels
+          use Nominatim reverse geocoding.
         </p>
         <p>
-          The AQI displayed by this application is the US AQI. It should
-          not be interpreted as the CPCB AQI used in India.
-        </p>
-      </section>
-
-      <section className="about-note">
-        <h3>Important information</h3>
-        <p>
-          Data availability, update frequency and accuracy depend on the
-          external data provider. Forecasts and model estimates may differ
-          from measurements at local monitoring stations. AirAware is an
-          informational tool and does not provide medical advice.
+          AirAware displays the <strong>US AQI</strong> standard alongside WHO
+          2021 particulate guideline benchmarks. It should not be interpreted as
+          India&apos;s CPCB National AQI scale.
         </p>
       </section>
     </>
@@ -1180,7 +1203,22 @@ function App() {
   const renderPage = () => {
     switch (activePage) {
       case "Analytics":
-        return renderAnalytics();
+        return (
+          <Suspense
+            fallback={<div className="placeholder">Loading analytics module...</div>}
+          >
+            <AnalyticsView
+              city={city}
+              aqi={aqi}
+              category={category}
+              current={current}
+              upcomingData={upcomingHourlyData}
+              savedLocations={savedLocations}
+              searchSlot={searchControlsSlot}
+              errorSlot={errorBannerSlot}
+            />
+          </Suspense>
+        );
 
       case "Pollution Map":
         return renderMap();
@@ -1197,23 +1235,26 @@ function App() {
   };
 
   if (showLanding) {
-    return (
-      <LandingPage onEnter={() => setShowLanding(false)} />
-    );
+    return <LandingPage onEnter={() => setShowLanding(false)} />;
   }
 
   return (
     <div className="app">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {renderSidebar()}
 
       {mobileMenuOpen && (
         <div
           className="sidebar-overlay"
           onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
         />
       )}
 
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         {renderTopbar()}
 
         <div className="page-content">
@@ -1221,14 +1262,17 @@ function App() {
 
           <footer>
             <div>
-              <Wind size={16} />
+              <Wind size={16} aria-hidden="true" />
               <span>AirAware © 2026</span>
             </div>
 
             <span>
               {lastUpdated
-                ? `Last updated: ${lastUpdated.toLocaleTimeString("en-IN")}`
-                : "Waiting for data..."}
+                ? `Last updated: ${lastUpdated.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit"
+                  })}`
+                : "Waiting for telemetry..."}
             </span>
           </footer>
         </div>
